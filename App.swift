@@ -1,39 +1,3 @@
-import SwiftUI
-
-@main
-struct CarPlayerApp: App {
-    @StateObject private var spotify = Spotify()
-    var body: some Scene {
-        WindowGroup {
-            Group {
-                if spotify.loggedIn { PlayerView() } else { LoginView() }
-            }
-            .environmentObject(spotify)
-            .preferredColorScheme(.dark)
-            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        }
-    }
-}
-
-struct LoginView: View {
-    @EnvironmentObject var spotify: Spotify
-    @AppStorage("client") private var clientID = ""
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("CarPlayer").font(.largeTitle.bold())
-            TextField("Spotify Client ID", text: $clientID)
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Přihlásit přes Spotify") { spotify.login(clientID: clientID) }
-                .buttonStyle(.borderedProminent).controlSize(.large).tint(.green)
-                .disabled(clientID.isEmpty)
-            Text(spotify.message).foregroundStyle(.secondary)
-        }
-        .padding().frame(maxWidth: 420)
-    }
-}
-
 struct PlayerView: View {
     @EnvironmentObject var spotify: Spotify
     @Environment(\.openURL) private var openURL
@@ -42,69 +6,162 @@ struct PlayerView: View {
     var body: some View {
         let track = spotify.playback?.item
         let playing = spotify.playback?.is_playing ?? false
-        HStack(spacing: 20) {
-            VStack(spacing: 12) {
-                tile("music.note.list", "Playlisty") { showList = true }
-                tile("arrow.up.forward.app", "Otevřít Spotify") { openURL(URL(string: "spotify:")!) }
-            }
-            AsyncImage(url: track?.album?.images?.first?.url) { $0.resizable().scaledToFit() } placeholder: {
-                RoundedRectangle(cornerRadius: 24).fill(.quaternary).aspectRatio(1, contentMode: .fit)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-            .frame(maxWidth: 260)
-            VStack(spacing: 20) {
-                Text(track?.name ?? "Nic nehraje").font(.title.bold()).lineLimit(2)
-                Text(track?.artists?.map(\.name).joined(separator: ", ") ?? "")
-                    .font(.title3).foregroundStyle(.secondary).lineLimit(1)
-                HStack(spacing: 12) {
-                    control("backward.fill", "Předchozí") { await spotify.send("previous", "POST") }
-                    control(playing ? "pause.fill" : "play.fill", playing ? "Pauza" : "Přehrát") {
-                        await spotify.send(playing ? "pause" : "play", "PUT")
+        let artworkURL = track?.album?.images?.first?.url
+
+        ZStack {
+            // 1. Rozmazané pozadí podle obalu alba
+            backgroundLayer(url: artworkURL)
+
+            // 2. Hlavní obsah na šířku
+            HStack(spacing: 40) {
+                // Obal alba
+                artworkView(url: artworkURL, isPlaying: playing)
+
+                // Informace a ovládání
+                VStack(alignment: .leading, spacing: 0) {
+                    Spacer()
+
+                    // Název a interpret
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(track?.name ?? "Nic nehraje")
+                            .font(.system(size: 36, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+
+                        Text(track?.artists?.map(\.name).joined(separator: ", ") ?? "Spotify")
+                            .font(.system(size: 22, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
                     }
-                    control("forward.fill", "Další") { await spotify.send("next", "POST") }
+
+                    Spacer()
+
+                    // Hlavní ovládání přehrávání
+                    HStack(spacing: 20) {
+                        skipButton(systemName: "backward.fill", label: "Předchozí") {
+                            await spotify.send("previous", "POST")
+                        }
+
+                        playPauseButton(isPlaying: playing) {
+                            await spotify.send(playing ? "pause" : "play", "PUT")
+                        }
+
+                        skipButton(systemName: "forward.fill", label: "Další") {
+                            await spotify.send("next", "POST")
+                        }
+                    }
+
+                    // Stavová zpráva (jen když je chyba / upozornění)
+                    if !spotify.message.isEmpty {
+                        Text(spotify.message)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.orange)
+                            .padding(.top, 12)
+                    }
+
+                    Spacer()
                 }
-                Text(spotify.message).foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 44)
+            .padding(.vertical, 28)
         }
-        .padding()
         .task {
             while !Task.isCancelled {
                 await spotify.refresh()
                 try? await Task.sleep(for: .seconds(4))
             }
         }
-        .sheet(isPresented: $showList) {
-            NavigationStack {
-                List(spotify.playlists, id: \.uri) { list in
-                    Button(list.name) {
-                        showList = false
-                        Task { await spotify.send("play", "PUT", context: list.uri) }
-                    }
-                    .font(.title2).frame(minHeight: 60)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: playing)
+    }
+
+    // MARK: - Komponenty
+
+    @ViewBuilder
+    private func backgroundLayer(url: URL?) -> some View {
+        ZStack {
+            Color.black
+
+            if let url {
+                AsyncImage(url: url) { image in
+                    image
+                        .resizable()
+                        .scaledToFill()
+                } placeholder: {
+                    Color.black
                 }
-                .navigationTitle("Playlisty")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Zavřít") { showList = false } }
-                    ToolbarItem(placement: .destructiveAction) { Button("Odhlásit") { showList = false; spotify.logout() } }
-                }
-                .task { await spotify.loadPlaylists() }
+                .blur(radius: 55)
+                .saturation(1.3)
+                .opacity(0.55)
+            }
+
+            // Jemné ztmavení pro vysokou čitelnost textu
+            LinearGradient(
+                colors: [.black.opacity(0.25), .black.opacity(0.65)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    private func artworkView(url: URL?, isPlaying: Bool) -> some View {
+        AsyncImage(url: url) { image in
+            image
+                .resizable()
+                .scaledToFill()
+        } placeholder: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(.white.opacity(0.08))
+                Image(systemName: "music.note")
+                    .font(.system(size: 64, weight: .light))
+                    .foregroundStyle(.white.opacity(0.35))
             }
         }
+        .frame(width: 260, height: 260)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: .black.opacity(0.45), radius: isPlaying ? 28 : 12, x: 0, y: 14)
+        .scaleEffect(isPlaying ? 1.0 : 0.92)
     }
 
-    private func tile(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.title).frame(width: 72, height: 72) }
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
-            .accessibilityLabel(label)
-    }
-
-    private func control(_ icon: String, _ label: String, _ action: @escaping () async -> Void) -> some View {
-        Button { Task { await action() } } label: {
-            Image(systemName: icon).font(.system(size: 40)).frame(maxWidth: .infinity, minHeight: 96)
+    private func skipButton(systemName: String, label: String, action: @escaping () async -> Void) -> some View {
+        Button {
+            Task { await action() }
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 84, height: 84)
+                .background(.ultraThinMaterial, in: Circle())
         }
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
-        .foregroundStyle(.primary)
+        .buttonStyle(PressScaleStyle())
         .accessibilityLabel(label)
+    }
+
+    private func playPauseButton(isPlaying: Bool, action: @escaping () async -> Void) -> some View {
+        Button {
+            Task { await action() }
+        } label: {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 38, weight: .bold))
+                .foregroundStyle(.black)
+                .frame(width: 98, height: 98)
+                .background(.white, in: Circle())
+                .shadow(color: .black.opacity(0.25), radius: 14, x: 0, y: 6)
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel(isPlaying ? "Pauza" : "Přehrát")
+    }
+}
+
+/// Jemné zmáčknutí tlačítka při dotyku jako v iOS / CarPlay
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

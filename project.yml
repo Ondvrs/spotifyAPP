@@ -6,7 +6,8 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [App.swift, Spotify.swift]
+    sources:
+      - Sources
     scheme: {}
     settings:
       SWIFT_VERSION: "5.0"
@@ -18,3 +19,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: cz.ondra.carplayer
+            CFBundleURLSchemes:
+              - cz.ondra.carplayer
